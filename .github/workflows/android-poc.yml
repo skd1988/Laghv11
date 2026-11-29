@@ -1,0 +1,57 @@
+name: Android PoC debug build
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/android-poc.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-poc-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+          cache-disabled: true
+      - name: Install Android SDK
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Build debug APK
+        run: gradle --no-daemon :app:assembleDebug
+      - name: Verify APK signature and absence of requested permissions
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/apksigner" verify --verbose "$apk"
+          "$tools/aapt" dump permissions "$apk" | tee apk-permissions.txt
+          if grep -q 'uses-permission' apk-permissions.txt; then
+            echo 'Unexpected requested permission in APK' >&2
+            exit 1
+          fi
+          sha256sum "$apk" > apk-sha256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Laghv11-poc-debug-${{ github.sha }}
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            apk-permissions.txt
+            apk-sha256.txt
+          if-no-files-found: error
+          retention-days: 3
