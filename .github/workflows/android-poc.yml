@@ -1,10 +1,14 @@
 name: Android PoC debug build
 on:
   workflow_dispatch:
-  push:
+  pull_request:
     branches: [main]
     paths:
       - '.github/workflows/android-poc.yml'
+      - 'app/**'
+      - '*.gradle.kts'
+      - 'gradle.properties'
+      - 'tests/**'
 
 permissions:
   contents: read
@@ -29,8 +33,27 @@ jobs:
         with:
           gradle-version: '8.9'
           cache-disabled: true
-      - name: Install Android SDK
-        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Locate Android SDK and ensure required packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+          if [[ -f "$sdk/platforms/android-35/android.jar" && -x "$sdk/build-tools/35.0.0/aapt" && -x "$sdk/build-tools/35.0.0/apksigner" ]]; then
+            echo "Required Android SDK packages already installed"
+            exit 0
+          fi
+          manager="$(command -v sdkmanager || true)"
+          if [[ -z "$manager" && -d "$sdk/cmdline-tools" ]]; then
+            manager="$(find "$sdk/cmdline-tools" -type f -path '*/bin/sdkmanager' | sort -V | tail -n 1)"
+          fi
+          if [[ -z "$manager" && -x "$sdk/tools/bin/sdkmanager" ]]; then manager="$sdk/tools/bin/sdkmanager"; fi
+          if [[ -z "$manager" ]]; then
+            echo "::error::Android SDK packages missing and sdkmanager unavailable in $sdk"
+            exit 1
+          fi
+          "$manager" --sdk_root="$sdk" 'platforms;android-35' 'build-tools;35.0.0'
       - name: Build debug APK
         run: gradle --no-daemon :app:assembleDebug
       - name: Verify APK signature and absence of requested permissions
